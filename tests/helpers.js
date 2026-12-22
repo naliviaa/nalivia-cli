@@ -4,9 +4,13 @@ import path from 'node:path';
 import { createApp } from '../src/cli/main.js';
 import { getPaths } from '../src/config/config.js';
 
-export function tempDir(t) {
+export function tempDir(t, beforeRemove = () => {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nalivia-')));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  t.after(() => {
+    // O Windows não apaga arquivos abertos: feche tudo antes.
+    beforeRemove();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
   return dir;
 }
 
@@ -26,12 +30,12 @@ export function fakeLlm(replies) {
 export const call = (name, args) => ({ tool_calls: [{ function: { name, arguments: args } }] });
 
 export function setup(t, { replies = [], confirm } = {}) {
-  const base = tempDir(t);
+  let app;
+  const base = tempDir(t, () => app?.memory.close());
   const project = path.join(base, 'projeto');
   fs.mkdirSync(project);
   const llm = fakeLlm(replies);
-  const app = createApp({ options: { dir: project }, paths: getPaths({ NALIVIA_HOME: path.join(base, 'home') }), llm });
-  t.after(() => app.memory.close());
+  app = createApp({ options: { dir: project }, paths: getPaths({ NALIVIA_HOME: path.join(base, 'home') }), llm });
   app.permissions.confirm = confirm ?? null;
   return { app, project, base, llm };
 }
