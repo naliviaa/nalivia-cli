@@ -28,6 +28,25 @@ function readText(file) {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer);
 }
 
+/**
+ * Modelos pequenos erram muito o caminho. Se houver um único arquivo com o
+ * mesmo nome no projeto, usa esse; se houver vários, sugere.
+ */
+function findExisting(workspace, input) {
+  const file = workspace.resolve(input);
+  if (fs.existsSync(file)) return file;
+  const name = path.basename(file).toLowerCase();
+  const similar = [];
+  for (const { full, isDir } of walk(workspace, workspace.root, 8)) {
+    if (!isDir && path.basename(full).toLowerCase() === name) similar.push(full);
+    if (similar.length === 5) break;
+  }
+  if (similar.length === 1) return similar[0];
+  throw new Error(`Arquivo não encontrado: ${workspace.relative(file)}. ${similar.length ? `Você quis dizer: ${similar.map((f) => workspace.relative(f)).join(', ')}?` : 'Use list_files para ver os caminhos.'}`);
+}
+
+export const isTestFile = (name) => /(^|[\\/])(tests?|__tests__|specs?|e2e)[\\/]|\.(test|spec|cy)\.\w+$|(^|[\\/])(test_[^\\/]*|[^\\/]*_test|conftest)\.\w+$/i.test(name);
+
 const currentText = (file) => (fs.existsSync(file) ? readText(file) : null);
 
 /** Monta a autorização com o diff; só grava se o arquivo não mudou desde então. */
@@ -36,9 +55,12 @@ function planWrite(ctx, file, before, after) {
   const name = workspace.relative(file);
   if (workspace.isGitInternal(file)) return { level: 'block', reason: 'arquivos internos do Git', summary: `gravar ${name}` };
   if (before === after) throw new Error('A alteração não muda nada no arquivo.');
+  let reason;
+  if (workspace.isSensitive(file)) reason = 'arquivo sensível';
+  else if (ctx.guardTests && isTestFile(name)) reason = 'altera um TESTE durante a investigação: pode esconder o defeito em vez de corrigir';
   return {
-    level: workspace.isSensitive(file) ? 'danger' : 'ask',
-    reason: workspace.isSensitive(file) ? 'arquivo sensível' : undefined,
+    level: reason ? 'danger' : 'ask',
+    reason,
     summary: `${before === null ? 'criar' : 'alterar'} ${name}`,
     detail: createTwoFilesPatch(name, name, before ?? '', after, before === null ? 'novo' : 'antes', 'depois', { context: 3 }),
     run: () => {
@@ -95,7 +117,7 @@ export const fileTools = [
     description: 'Lê um trecho de um arquivo, com números de linha.',
     schema: z.object({ path: z.string(), start: z.coerce.number().int().min(1).default(1), lines: z.coerce.number().int().min(1).max(300).default(150) }),
     prepare({ path: input, start, lines }, { workspace }) {
-      const file = workspace.resolve(input);
+      const file = findExisting(workspace, input);
       return {
         level: workspace.isSensitive(file) ? 'danger' : 'read',
         reason: 'o arquivo pode conter senhas ou chaves',
@@ -104,7 +126,7 @@ export const fileTools = [
           const all = readText(file).split(/\r?\n/);
           const end = Math.min(all.length, start - 1 + lines);
           const body = all.slice(start - 1, end).map((line, i) => `${start + i}\t${line.slice(0, 400)}`).join('\n');
-          return `${body || '(sem conteúdo nesse trecho)'}${end < all.length ? `\n… arquivo tem ${all.length} linhas` : ''}`;
+          return `${workspace.relative(file)}\n${body || '(sem conteúdo nesse trecho)'}${end < all.length ? `\n… arquivo tem ${all.length} linhas` : ''}`;
         },
       };
     },
@@ -152,7 +174,7 @@ export const fileTools = [
     description: 'Troca um trecho de um arquivo. old_text deve ser idêntico ao do arquivo (sem número de linha) e aparecer uma única vez.',
     schema: z.object({ path: z.string(), old_text: z.string().min(1), new_text: z.string() }),
     prepare({ path: input, old_text: oldText, new_text: newText }, ctx) {
-      const file = ctx.workspace.resolve(input);
+      const file = findExisting(ctx.workspace, input);
       const before = readText(file);
       const crlf = before.includes('\r\n');
       const adapt = (t) => (crlf ? t.replace(/\r?\n/g, '\r\n') : t);

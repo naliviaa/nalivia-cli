@@ -8,7 +8,7 @@ const isCloud = (name) => /[:-]cloud$/i.test(name);
 const schema = z.object({
   model: z.string().min(1)
     .refine((m) => !isCloud(m), 'modelos "cloud" enviam seus dados para fora do computador')
-    .default('qwen3.5:4b'),
+    .default('granite4:tiny-h'),
   ollamaUrl: z.url().default('http://127.0.0.1:11434'),
   autoStartOllama: z.boolean().default(true),
   contextTokens: z.number().int().min(2048).max(262144).default(8192),

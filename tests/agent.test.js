@@ -5,6 +5,7 @@ import test from 'node:test';
 import { parseTextToolCall } from '../src/agent/agent.js';
 import { estimateTokens, fitContext } from '../src/agent/context.js';
 import { diagnoseTests } from '../src/cli/diagnose.js';
+import { falseClaimNote } from '../src/cli/ui.js';
 import { parseConfig } from '../src/config/config.js';
 import { readNdjson } from '../src/llm/ollama.js';
 import { call, setup } from './helpers.js';
@@ -68,3 +69,32 @@ test('NDJSON partido no meio de linha e de acento', async () => {
   assert.deepEqual(parts, [{ a: 'é' }, { b: 2 }]);
 });
 test('modelos em nuvem são recusados', () => assert.throws(() => parseConfig({ model: 'qwen3.5:cloud' }), /cloud/));
+test('/testes exige confirmação forte e avisa quando o modelo altera um teste', async (t) => {
+  const levels = [];
+  const { app, project } = setup(t, {
+    confirm: async (p) => { levels.push(p.level); return 'yes'; },
+    replies: [call('write_file', { path: 'tests/a.test.js', content: 'process.exit(0)' }), { content: 'pronto' }],
+  });
+  fs.mkdirSync(path.join(project, 'tests'));
+  fs.writeFileSync(path.join(project, 'tests', 'a.test.js'), 'process.exit(1)');
+  const r = await diagnoseTests(app, { command: 'node tests/a.test.js', say() {}, runTurn: (i) => app.agent.run(i) });
+  assert.ok(levels.includes('danger'));
+  assert.match(r.text, /ATENÇÃO: um teste foi alterado/);
+  assert.equal(app.ctx.guardTests, false);
+});
+test('caminho errado: usa o único arquivo de mesmo nome ou sugere', async (t) => {
+  const { app, project } = setup(t);
+  for (const dir of ['src', 'lib']) fs.mkdirSync(path.join(project, dir));
+  fs.writeFileSync(path.join(project, 'src', 'a.js'), 'achei');
+  const read = async (file) => (await app.registry.execute('read_file', { path: file })).content;
+  assert.match(await read('x/a.js'), /^src.a\.js\n1\tachei/);
+  fs.writeFileSync(path.join(project, 'lib', 'a.js'), '');
+  assert.match(await read('x/a.js'), /Você quis dizer/);
+  fs.writeFileSync(path.join(project, '.env'), 'x');
+  assert.match(await read('src/.env'), /não encontrado/);
+});
+test('avisa quando o modelo diz que alterou algo e não alterou', () => {
+  assert.match(falseClaimNote('**Correção aplicada:** ...', 0), /nenhum arquivo/);
+  assert.equal(falseClaimNote('Corrigi o arquivo', 1), '');
+  assert.equal(falseClaimNote('O arquivo soma dois números', 0), '');
+});

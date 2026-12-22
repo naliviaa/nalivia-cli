@@ -12,7 +12,7 @@ import { ToolRegistry } from '../tools/registry.js';
 import { Sources } from '../web/sources.js';
 import { HELP, parseCliArgs } from './args.js';
 import { startRepl } from './repl.js';
-import { formatSources, originNote, sanitize } from './ui.js';
+import { falseClaimNote, formatSources, originNote, sanitize } from './ui.js';
 
 export function createApp({ options, paths, llm }) {
   ensureDirs(paths);
@@ -27,6 +27,7 @@ export function createApp({ options, paths, llm }) {
     backupsDir: paths.backups,
     undoStack: [],
     lastCommand: null,
+    guardTests: false,
   };
   const permissions = new Permissions({ audit });
   const registry = new ToolRegistry({ ctx, permissions, audit });
@@ -41,7 +42,7 @@ async function runOnce(app, prompt) {
   const { answer, toolsUsed } = await app.agent.run(prompt, { signal: controller.signal });
   console.log(sanitize(answer));
   const { sources } = app.ctx;
-  console.error(`\n${[formatSources(sources), originNote({ toolsUsed, sources })].filter(Boolean).join('\n')}`);
+  console.error(`\n${[formatSources(sources), falseClaimNote(answer, app.ctx.undoStack.length), originNote({ toolsUsed, sources })].filter(Boolean).join('\n')}`);
 }
 
 /** Devolve o código de saída: 0 sucesso, 1 erro. */

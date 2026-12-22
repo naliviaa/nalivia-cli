@@ -34,3 +34,9 @@ export function originNote({ toolsUsed, sources }) {
   if (sources.opened.size || sources.found.size) return 'Origem: internet + modelo local';
   return toolsUsed ? 'Origem: ferramentas locais + modelo local' : 'Origem: conhecimento do modelo (pode estar desatualizado)';
 }
+
+/** Avisa quando a resposta afirma uma alteração que não aconteceu. */
+export function falseClaimNote(answer, editedFiles) {
+  const claims = /\b(alterei|corrigi|criei|editei|modifiquei|atualizei|modificamos|corrigimos|alteramos|(correção|alteração) aplicada|arquivo (foi )?(criado|alterado|atualizado|corrigido))\b/i.test(answer);
+  return claims && !editedFiles ? 'Atenção: a resposta fala em alteração, mas nenhum arquivo foi gravado nesta rodada.' : '';
+}

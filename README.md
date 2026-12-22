@@ -12,7 +12,7 @@ git clone https://github.com/naliviaa/nalivia-cli.git
 cd nalivia-cli
 npm ci
 npm link
-ollama pull qwen3.5:4b
+ollama pull granite4:tiny-h
 ```
 
 ## Uso
@@ -46,7 +46,7 @@ Arquivo opcional `~/.config/nalivia/config.json` (Linux) ou `%APPDATA%\nalivia\c
 
 | Campo | Padrão | Para que serve |
 |---|---|---|
-| `model` | `qwen3.5:4b` | Modelo do Ollama |
+| `model` | `granite4:tiny-h` | Modelo do Ollama |
 | `contextTokens` | `8192` | Memória de curto prazo; mais alto usa mais RAM |
 | `maxSteps` | `15` | Limite de passos do agente por pedido |
 | `commandTimeoutSeconds` | `180` | Tempo máximo de um comando |

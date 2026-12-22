@@ -1,7 +1,7 @@
 import readline from 'node:readline/promises';
 import { runSlashCommand } from './commands.js';
 import { diagnoseTests } from './diagnose.js';
-import { bold, colorDiff, dim, formatSources, green, originNote, pink, red, sanitize, yellow } from './ui.js';
+import { bold, colorDiff, dim, falseClaimNote, formatSources, green, originNote, pink, red, sanitize, yellow } from './ui.js';
 
 const say = (text = '') => process.stdout.write(`${text}\n`);
 
@@ -44,11 +44,14 @@ export async function startRepl(app) {
   };
 
   const runTurn = async (input) => {
-    const { toolsUsed, stats, turn } = await agent.run(input, { signal: controller.signal });
+    const edits = ctx.undoStack.length;
+    const { answer, toolsUsed, stats, turn } = await agent.run(input, { signal: controller.signal });
     session.conversationId ??= memory.createConversation(ctx.workspace.root, input);
     memory.addMessages(session.conversationId, turn);
     const sources = formatSources(ctx.sources);
     if (sources) say(`\n${sources}`);
+    const warning = falseClaimNote(answer, ctx.undoStack.length - edits);
+    if (warning) say(yellow(warning));
     say(dim(`${originNote({ toolsUsed, sources: ctx.sources })} · ${stats.tokensPerSecond.toFixed(1)} tokens/s`));
   };
 
