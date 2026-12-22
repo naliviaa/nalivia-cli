@@ -1,0 +1,61 @@
+# nalivia
+
+IA de terminal pessoal: conversa, lê e edita projetos, executa comandos e pesquisa na internet.
+O raciocínio roda no seu computador com o [Ollama](https://ollama.com), sem cobrança por tokens.
+
+## Instalação
+
+Requisitos: Node.js 24 ou mais novo (recomendado: 26), Ollama e 8 GB de RAM (16 GB recomendados).
+
+```bash
+git clone https://github.com/naliviaa/nalivia-cli.git
+cd nalivia-cli
+npm ci
+npm link
+ollama pull qwen3.5:4b
+```
+
+## Uso
+
+```bash
+nalivia                                   # conversa na pasta atual
+nalivia -p "explique o package.json"      # uma pergunta, sem alterar nada
+npm test 2>&1 | nalivia -p "o que falhou?"
+nalivia --chat                            # sem ferramentas, mais rápido
+```
+
+Dentro da conversa, `/ajuda` lista os comandos. Os principais: `/testes`, `/desfazer`, `/historico`, `/memorias` e `/modelo`.
+
+## Segurança
+
+- Acesso apenas à pasta aberta e às listadas em `extraDirs`.
+- Toda gravação mostra o diff e pede autorização. Todo comando pede autorização.
+- Comandos perigosos exigem digitar "sim"; alguns, como `sudo`, são sempre bloqueados.
+- Páginas da internet não alcançam a sua rede local.
+- As ações ficam registradas em `acoes.jsonl`.
+
+**Limite:** um comando autorizado roda com as suas permissões de usuário e pode acessar qualquer coisa que você acessa. A nalivia não isola comandos em um contêiner. Leia antes de autorizar.
+
+## Privacidade
+
+Conversas, memórias e registros ficam fora do projeto, em `~/.local/share/nalivia` (Linux) ou `%LOCALAPPDATA%\nalivia` (Windows). Ao pesquisar, os termos da busca são enviados aos sites consultados.
+
+## Configuração
+
+Arquivo opcional `~/.config/nalivia/config.json` (Linux) ou `%APPDATA%\nalivia\config.json` (Windows):
+
+| Campo | Padrão | Para que serve |
+|---|---|---|
+| `model` | `qwen3.5:4b` | Modelo do Ollama |
+| `contextTokens` | `8192` | Memória de curto prazo; mais alto usa mais RAM |
+| `maxSteps` | `15` | Limite de passos do agente por pedido |
+| `commandTimeoutSeconds` | `180` | Tempo máximo de um comando |
+| `think` | `false` | Raciocínio longo, mais lento |
+| `extraDirs` | `[]` | Outras pastas permitidas |
+| `searxngUrl` | `null` | Endereço de um [SearXNG](https://docs.searxng.org) seu, para busca geral |
+
+Sem SearXNG, a pesquisa usa documentações oficiais, Stack Overflow, GitHub, MDN, npm e Wikipédia, todos gratuitos e com limite de uso por hora ou por dia.
+
+## Desenvolvimento
+
+`npm test` roda os testes sem precisar do Ollama. A arquitetura está em [docs/arquitetura.md](docs/arquitetura.md).

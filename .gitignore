@@ -1,0 +1,9 @@
+node_modules/
+coverage/
+*.log
+.env
+.env.*
+*.db
+*.db-journal
+test-results/
+playwright-report/

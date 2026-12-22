@@ -1,13 +1,24 @@
 {
   "name": "nalivia",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "version": "0.1.0",
+  "description": "IA de terminal pessoal, local e privada",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "nalivia": "bin/nalivia.js"
   },
-  "keywords": [],
-  "author": "",
+  "scripts": {
+    "start": "node bin/nalivia.js",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "engines": {
+    "node": ">=24"
+  },
   "license": "ISC",
-  "type": "commonjs"
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "diff": "^9.0.0",
+    "linkedom": "^0.18.15",
+    "zod": "^4.6.7"
+  }
 }
