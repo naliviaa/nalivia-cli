@@ -46,6 +46,8 @@ export class Workspace {
   /** @param protectedDirs pastas da própria nalivia, que ela nunca pode alterar */
   constructor(root, extraDirs = [], protectedDirs = []) {
     this.root = fs.realpathSync(root);
+    /** Último arquivo ou pasta usado na conversa. */
+    this.focus = null;
     this.roots = [this.root, ...extraDirs.map((dir) => fs.realpathSync(dir))];
     this.protectedDirs = protectedDirs.map((dir) => fs.realpathSync(dir));
   }

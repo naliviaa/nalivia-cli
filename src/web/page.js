@@ -9,6 +9,11 @@ export function htmlToText(html) {
   const title = document.querySelector('title')?.textContent?.trim() ?? '';
   for (const node of document.querySelectorAll('script, style, noscript, template, svg, [hidden], [aria-hidden="true"]')) node.remove();
   const withBreaks = (root) => {
+    // Cada linha de tabela em uma linha de texto; tabelas usadas só como layout ficam como estão.
+    for (const row of root.querySelectorAll('tr')) {
+      const cells = [...row.querySelectorAll('td, th')].map((c) => c.textContent.replace(/\s+/g, ' ').trim());
+      if (cells.length > 1 && !row.querySelector('table') && cells.every((c) => c.length < 300)) row.textContent = `${cells.join(' | ')}\n`;
+    }
     for (const node of root.querySelectorAll('p, br, li, h1, h2, h3, h4, pre, tr, div')) node.append('\n');
     return tidy(root.textContent ?? '');
   };

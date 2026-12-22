@@ -3,6 +3,8 @@ import path from 'node:path';
 import { setImmediate as nextTick } from 'node:timers/promises';
 import { z } from 'zod';
 import { redact } from '../logging/audit.js';
+import { checkFreebsd, describeOfficial } from './advisories.js';
+import { assess, criterionFor } from './assess.js';
 import { locate, readPlan, walk } from './files.js';
 import { findEntry, ZipReader } from './zip.js';
 
@@ -53,7 +55,7 @@ export function auditText(name, text) {
   for (const [index, line] of lines.entries()) {
     if (line.length > MAX_LINE || COMMENT.test(line)) continue;
     for (const [, weight, title, pattern, nextLine] of rules) {
-      if (pattern.test(line) && !(nextLine && !nextLine.test(lines[index + 1] ?? ''))) findings.push({ name, line: index + 1, weight, title, code: lines.slice(Math.max(0, index - 3), index + 3).map((l, i) => `${Math.max(0, index - 3) + i + 1}: ${redact(l.trimEnd().slice(0, 160))}`) });
+      if (pattern.test(line) && !(nextLine && !nextLine.test(lines[index + 1] ?? ''))) findings.push({ name, line: index + 1, weight, title, ...assess(lines, index, title), code: lines.slice(Math.max(0, index - 3), index + 3).map((l, i) => `${Math.max(0, index - 3) + i + 1}: ${redact(l.trimEnd().slice(0, 160))}`) });
     }
   }
   return findings;
@@ -95,9 +97,39 @@ export async function auditCode(target, signal) {
       clock = Date.now();
     }
   }
-  const rank = (f) => f.weight - (LOW_PRIORITY.test(f.name) ? 1.5 : 0);
+  const rank = (f) => f.weight + f.shift - (LOW_PRIORITY.test(f.name) ? 1.5 : 0);
   findings.sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name) || a.line - b.line);
   return { files, findings };
+}
+
+/** Lê um arquivo do código pelo caminho interno, esteja ele em pasta ou em zip. */
+function sourceReader({ file, inner }) {
+  const decode = (data) => data.toString('utf8');
+  if (inner === null) {
+    return { read: (name) => { try { return decode(fs.readFileSync(path.join(file, name))); } catch { return null; } }, close() {} };
+  }
+  const zip = new ZipReader(file);
+  let base;
+  try {
+    base = findEntry(zip, inner);
+    // Zips do GitHub têm uma única pasta no topo.
+    const top = zip.entries.keys().next().value?.split('/')[0];
+    if (!base && top && [...zip.entries.keys()].every((n) => n.startsWith(`${top}/`))) base = top;
+  } catch (error) { zip.close(); throw error; }
+  return { read: (name) => { try { return decode(zip.read(base ? `${base}/${name}` : name)); } catch { return null; } }, close: () => zip.close() };
+}
+
+async function officialCheck(target, { signal, sources }) {
+  if (target.inner === null && !fs.statSync(target.file).isDirectory()) return null;
+  const reader = sourceReader(target);
+  try {
+    return await checkFreebsd(reader.read, { signal, sources });
+  } catch (error) {
+    signal?.throwIfAborted();
+    return { error: error.message };
+  } finally {
+    reader.close();
+  }
 }
 
 /** Varia os tipos: evita mostrar dez vezes o mesmo problema. */
@@ -105,6 +137,7 @@ export function pickFindings(findings, count, perRule = 2) {
   const used = new Map();
   const seenFiles = new Set();
   return findings.filter((f) => {
+    if (f.shift < 0) return false;
     const total = used.get(f.title) ?? 0;
     if (total >= perRule || seenFiles.has(f.name)) return false;
     used.set(f.title, total + 1);
@@ -121,11 +154,11 @@ export function countByRule(findings) {
   return [...totals].sort((a, b) => b[1].weight - a[1].weight || b[1].count - a[1].count).map(([title, { weight, count }]) => `${count}x [prioridade ${LEVEL[weight]}] ${title}`);
 }
 
-function saveReport(dir, label, { files, findings }) {
+function saveReport(dir, label, { files, findings, official }) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `auditoria-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
-  const body = findings.slice(0, 5000).map((f) => `## ${f.name}:${f.line}\n\n${f.title} (prioridade ${LEVEL[f.weight]})\n\n\`\`\`\n${f.code.join('\n')}\n\`\`\`\n`);
-  fs.writeFileSync(file, `# Auditoria de ${label}\n\n${files} arquivos analisados, ${findings.length} trechos suspeitos.\n\n**São suspeitas encontradas por padrões de texto, não vulnerabilidades confirmadas.** Cada uma precisa de revisão.\n\n${countByRule(findings).map((l) => `- ${l}`).join('\n')}\n\n${findings.length > 5000 ? 'Abaixo, os 5000 primeiros.\n\n' : ''}${body.join('\n')}`, { mode: 0o600 });
+  const body = findings.slice(0, 5000).map((f) => `## ${f.name}:${f.line}\n\n${f.title} (prioridade ${LEVEL[f.weight]}) — ${f.label}: ${f.why}\n\n\`\`\`\n${f.code.join('\n')}\n\`\`\`\n`);
+  fs.writeFileSync(file, `# Auditoria de ${label}\n\n${files} arquivos analisados, ${findings.length} trechos suspeitos.\n\n${official?.results ? `## Avisos oficiais\n\n${describeOfficial(official).join('\n')}\n\n` : ''}**São suspeitas encontradas por padrões de texto, não vulnerabilidades confirmadas.** Cada uma precisa de revisão.\n\n${countByRule(findings).map((l) => `- ${l}`).join('\n')}\n\n${findings.length > 5000 ? 'Abaixo, os 5000 primeiros.\n\n' : ''}${body.join('\n')}`, { mode: 0o600 });
   return file;
 }
 
@@ -142,16 +175,21 @@ export const auditTools = [{
       summary: `procurar vulnerabilidades em ${label}`,
       run: async ({ signal } = {}) => {
         const result = await auditCode(target, signal);
+        const official = await officialCheck(target, { signal, sources: ctx.sources });
+        result.official = official;
+        const officialText = official?.results ? ['VERIFICAÇÃO OFICIAL (a mais confiável; comece a resposta por ela):', ...describeOfficial(official), ''] : official?.error ? [`Não consegui consultar os avisos oficiais: ${official.error}`] : [];
         if (!result.files) return `Nenhum código-fonte reconhecido em ${label}. Nada foi analisado.`;
         const report = saveReport(ctx.reportsDir, label, result);
-        const picked = pickFindings(result.findings, 8);
+        const picked = pickFindings(result.findings, official?.results ? 5 : 7);
         ctx.audits.push({ label, report, ...result, picked });
         if (!result.findings.length) return `${result.files} arquivos analisados, nenhum padrão perigoso conhecido encontrado. Isso NÃO prova que o código é seguro.`;
+        const dismissed = result.findings.filter((f) => f.shift < 0).length;
         return [
-          `${result.files} arquivos analisados; ${result.findings.length} trechos SUSPEITOS (não confirmados):`,
-          ...countByRule(result.findings),
-          '\nExemplos. Você só viu estas linhas e NÃO sabe de onde vêm os dados, então nada aqui está confirmado. Classifique cada um como "merece verificação" ou "provável falso alarme" (constante, exemplo, já tratado, ou função própria do programa) e diga o que falta conferir. Não escreva "risco real" nem "vulnerabilidade confirmada":',
-          ...picked.map((f) => `\n${f.name}:${f.line} — ${f.title}\n${f.code.join('\n')}`),
+          ...officialText,
+          `OUTRAS SUSPEITAS POR PADRÃO: ${result.files} arquivos analisados; ${result.findings.length} trechos SUSPEITOS (não confirmados):`,
+          `${result.findings.filter((f) => f.shift > 0).length} com dado vindo de fora, ${dismissed} prováveis falsos alarmes já descartados.`,
+          '\nExemplos. Você só viu estas linhas e NÃO sabe de onde vêm os dados, então nada aqui está confirmado. Classifique cada um como "merece verificação" ou "provável falso alarme" (constante, exemplo, já tratado, ou função própria do programa) e diga o que falta conferir. Pelo critério de segurança, só é falha se um atacante conseguir ganhar privilégio, injetar código, vazar dados ou derrubar o sistema; função perigosa sozinha não basta. Não escreva "risco real" nem "vulnerabilidade confirmada":',
+          ...picked.map((f) => `\n${f.name}:${f.line} — ${f.title}. Evidência: ${f.label}, ${f.why}. Se confirmada: ${criterionFor(f.title)}\n${f.code.join('\n')}`),
         ].join('\n').slice(0, 6500);
       },
     };

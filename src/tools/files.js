@@ -51,6 +51,29 @@ function findExisting(workspace, input) {
  * Aceita "x.zip/pasta/a.c" e também "x/pasta/a.c" quando só existe x.zip.
  */
 export function locate(workspace, input) {
+  try {
+    return locateExact(workspace, input);
+  } catch (error) {
+    // "x.zip" ou "src/a.c" sozinhos: tenta dentro do arquivo em foco na conversa.
+    const { focus } = workspace;
+    const parts = input.replace(/^\.[\\/]/, '').split(/[\\/]/);
+    if (!focus || path.isAbsolute(input) || input.startsWith('~')) throw error;
+    const name = path.basename(focus);
+    if (parts[0] === name || (parts[0] === name.replace(/\.zip$/i, '') && parts.length === 1)) {
+      const rest = parts.slice(1).join('/');
+      return locateExact(workspace, rest ? path.join(focus, rest) : focus);
+    }
+    if (/\.zip$/i.test(focus)) {
+      try {
+        const place = { file: focus, inner: withZip(focus, (zip) => findEntry(zip, input)) };
+        if (place.inner) return place;
+      } catch { /* também não está no zip */ }
+    }
+    throw error;
+  }
+}
+
+function locateExact(workspace, input) {
   const inZip = /^(.*?\.zip)[\\/](.*)$/is.exec(input);
   if (inZip) {
     const file = workspace.resolve(inZip[1]);
@@ -227,7 +250,7 @@ export const fileTools = [
     schema: z.object({ name: z.string().min(2), folder: z.string().default('~') }),
     prepare({ name, folder }, ctx) {
       const { workspace } = ctx;
-      const focusOn = (file) => { ctx.focus = file; };
+      const focusOn = (file) => { ctx.workspace.focus = file; };
       const target = workspace.resolve(folder);
       if (!fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`A pasta ${folder} não existe. Tente folder="~".`);
       return {
@@ -251,6 +274,9 @@ export const fileTools = [
     description: 'Lê um trecho de qualquer arquivo, com números de linha: texto, código, PDF, Word, Excel, PowerPoint, imagem ou binário. Para um item de zip: arquivo.zip/pasta/item.',
     schema: z.object({ path: z.string(), start: z.coerce.number().int().min(1).default(1), lines: z.coerce.number().int().min(1).max(300).default(150), question: z.string().max(500).optional().describe('só para imagens: o que observar') }),
     prepare({ path: input, start, lines, question }, { workspace, readFiles, reading }) {
+      // "arquivo.c:47", como aparece nos relatórios: abre em volta dessa linha.
+      const at = /^(.+\.\w+):(\d+)$/.exec(input);
+      if (at) { input = at[1]; if (start === 1) start = Math.max(1, Number(at[2]) - 20); }
       const place = /\.zip[\\/]./i.test(input) || !fs.existsSync(workspace.resolve(input)) ? tryLocate(workspace, input) : null;
       const file = place ? place.file : findExisting(workspace, input);
       return {

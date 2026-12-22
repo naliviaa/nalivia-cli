@@ -28,7 +28,7 @@ export function createApp({ options, paths, llm }) {
     backupsDir: paths.backups,
     reportsDir: paths.reports,
     audits: [],
-    focus: null,
+    lastPage: null,
     undoStack: [],
     readFiles: new Set(),
     reading: { cache: {}, describeImage: (...args) => engine.describeImage(...args) },

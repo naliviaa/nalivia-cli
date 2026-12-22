@@ -6,7 +6,7 @@ const SPECIALISTS = [
   {
     name: 'segurança',
     match: /vul?nerab|brecha|falhas? de seguran|seguran[cç]a d[oe]|exploit|\bcve\b|invas|inje[cç][aã]o|audit(e|ar|oria)|pentest|procur\w* (os )?(erros?|bugs?|falhas?)|encontr\w* (os )?(erros?|bugs?|falhas?)/i,
-    steps: 'Aja como analista de segurança. 1) Localize o código (find_files se faltar o caminho). 2) Chame audit_code nele. 3) Abra com read_file o trecho dos 2 achados mais graves para ver de onde vem o dado. 4) Relate: arquivo:linha, o problema, se merece verificação ou é provável falso alarme, o que falta conferir e a correção. São suspeitas: nunca diga que está confirmado.',
+    steps: 'Aja como analista de segurança. 1) Localize o código (find_files se faltar o caminho). 2) Chame audit_code nele. 3) Abra com read_file o trecho dos 2 achados mais graves para ver de onde vem o dado. 4) Comece pela verificação oficial, se houver: ela compara o código com os patches publicados. Depois relate as suspeitas: arquivo:linha, o problema, se merece verificação ou é provável falso alarme, o que falta conferir e a correção. São suspeitas: nunca diga que está confirmado.',
   },
   {
     name: 'testes',

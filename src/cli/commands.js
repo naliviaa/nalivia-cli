@@ -55,7 +55,8 @@ export async function runSlashCommand(line, app, session) {
     case 'auditar': return { ask: `Use audit_code para procurar vulnerabilidades em ${arg || '.'} e explique os principais achados.` };
     case 'desfazer': return { text: undoLast(ctx) };
     case 'nova':
-      ctx.focus = null;
+      ctx.workspace.focus = null;
+      ctx.lastPage = null;
       agent.messages = [];
       session.conversationId = null;
       return { text: 'Nova conversa.' };
@@ -66,7 +67,7 @@ export async function runSlashCommand(line, app, session) {
       const messages = memory.getMessages(id, project);
       if (!messages) throw new Error('Conversa não encontrada neste projeto.');
       agent.messages = messages;
-      ctx.focus = null;
+      ctx.workspace.focus = null;
       session.conversationId = id;
       const last = messages.findLast((m) => m.role === 'assistant' && m.content);
       return { text: `Conversa ${id} retomada.${last ? `\n${dim(sanitize(last.content).slice(0, 400))}` : ''}` };

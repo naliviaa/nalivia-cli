@@ -33,7 +33,7 @@ export class ToolRegistry {
       if (!decision.allowed) return { ok: false, denied: true, content: `NÃO EXECUTADO: ${decision.reason}. Não tente contornar.` };
       signal?.throwIfAborted();
       const content = String(await plan.run({ signal }));
-      if (plan.target) this.ctx.focus = plan.target;
+      if (plan.target) this.ctx.workspace.focus = plan.target;
       this.audit.write('ferramenta', { tool: name, action: plan.summary, ok: true });
       return { ok: true, content: content.length > MAX_RESULT ? `${content.slice(0, MAX_RESULT)}\n… (cortado)` : content };
     } catch (error) {

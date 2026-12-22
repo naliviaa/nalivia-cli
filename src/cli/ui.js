@@ -1,4 +1,5 @@
 import { styleText } from 'node:util';
+import { describeOfficial } from '../tools/advisories.js';
 import { countByRule } from '../tools/audit.js';
 
 /** Remove sequências de controle: impede que um texto externo disfarce o que aparece na tela. */
@@ -40,8 +41,10 @@ export function originNote({ toolsUsed, sources }) {
 export function formatAudits(audits) {
   return audits.map((a) => [
     bold(`Auditoria de ${sanitize(a.label)}: ${a.files} arquivos, ${a.findings.length} trechos suspeitos (não confirmados)`),
+    ...(a.official?.results ? describeOfficial(a.official).map((line) => sanitize(`  ${line}`)) : []),
+    ...(a.official?.error ? [yellow(`  Avisos oficiais não consultados: ${sanitize(a.official.error)}`)] : []),
     ...countByRule(a.findings).map((line) => `  ${line}`),
-    ...a.picked.map((f) => dim(`  - ${sanitize(f.name)}:${f.line} ${f.title}`)),
+    ...a.picked.map((f) => dim(`  - ${sanitize(f.name)}:${f.line} ${f.title} (${f.label}: ${f.why})`)),
     yellow('  São suspeitas achadas por padrões, não falhas confirmadas. A explicação do modelo também pode errar.'),
     `Relatório completo: ${a.report}`,
   ].join('\n')).join('\n');

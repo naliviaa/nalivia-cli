@@ -36,6 +36,12 @@ Ela reconhece o tipo de pedido (segurança, testes, programação, documentos ou
 
 `/auditar <pasta, arquivo ou .zip>`, ou um pedido como "procure brechas nesse código", procura padrões perigosos em C, JavaScript, Python, PHP e Java. O resultado são **suspeitas para revisar**, não falhas confirmadas, e não achar nada não prova que o código é seguro.
 
+Quando o código é o do FreeBSD, ela também baixa os 30 avisos de segurança mais recentes do site oficial e compara cada patch com os seus arquivos: correção presente, ausente ou inconclusiva. O critério do que é falha vem da própria página de segurança do FreeBSD.
+
+### Leitura de sites
+
+Peça, por exemplo, "leia o site do FreeBSD na aba de suporte". Ela abre o site, procura a seção e lê. Projetos conhecidos podem ser citados pelo nome; para os outros, informe o endereço.
+
 ## Segurança
 
 - Leitura livre apenas na pasta aberta e nas listadas em `extraDirs`. No resto do computador, ler, criar e alterar arquivos pede autorização.
