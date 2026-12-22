@@ -61,6 +61,32 @@ export class Ollama {
     return (await response.json()).models.map((m) => ({ name: m.name, size: m.size }));
   }
 
+  /** Descreve uma imagem com o modelo de visão, também local. */
+  async describeImage(base64, question, signal) {
+    const { visionModel } = this.config;
+    const response = await fetch(`${this.url}/api/chat`, {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: visionModel,
+        messages: [{ role: 'user', images: [base64], content: `Descreva a imagem em português, em poucas frases, e transcreva os textos visíveis. Não invente o que não der para ver. ${question}` }],
+        stream: true,
+        think: false,
+        keep_alive: '2m',
+        options: { num_ctx: 8192, num_predict: 600, temperature: 0.1 },
+      }),
+    });
+    if (response.status === 404) throw new Error(`Para ler imagens, baixe o modelo de visão: ollama pull ${visionModel}`);
+    if (!response.ok) throw new Error(`Não consegui ler a imagem (Ollama HTTP ${response.status}): ${(await response.text()).slice(0, 200)}`);
+    let text = '';
+    for await (const part of readNdjson(response.body)) {
+      if (part.error) throw new Error(`Ollama: ${part.error}`);
+      text += part.message?.content ?? '';
+    }
+    return `[descrição feita pelo modelo ${visionModel}; pode conter erros]\n${text.trim()}`;
+  }
+
   /** Envia a conversa e devolve a mensagem completa, avisando a cada pedaço de texto. */
   async chat({ messages, tools = [], signal, onToken = () => {} }) {
     const response = await fetch(`${this.url}/api/chat`, {

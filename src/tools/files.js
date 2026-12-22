@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { z } from 'zod';
 import { isSensitiveName } from '../permissions/paths.js';
-import { readLines, readText } from './text.js';
+import { readAnyLines, readLines, readText } from './text.js';
 
 const IGNORED = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.venv', 'venv', '__pycache__', '.next', '.cache', 'test-results', 'playwright-report']);
 const MAX_EXCERPT = 6000;
@@ -114,9 +114,9 @@ export const fileTools = [
   },
   {
     name: 'read_file',
-    description: 'Lê um trecho de um arquivo, com números de linha.',
-    schema: z.object({ path: z.string(), start: z.coerce.number().int().min(1).default(1), lines: z.coerce.number().int().min(1).max(300).default(150) }),
-    prepare({ path: input, start, lines }, { workspace, readFiles }) {
+    description: 'Lê um trecho de qualquer arquivo, com números de linha: texto, código, PDF, Word, Excel, PowerPoint, imagem ou binário.',
+    schema: z.object({ path: z.string(), start: z.coerce.number().int().min(1).default(1), lines: z.coerce.number().int().min(1).max(300).default(150), question: z.string().max(500).optional().describe('só para imagens: o que observar') }),
+    prepare({ path: input, start, lines, question }, { workspace, readFiles, reading }) {
       const file = findExisting(workspace, input);
       return {
         ...readPlan(workspace, file, path.dirname(file)),
@@ -126,7 +126,7 @@ export const fileTools = [
           let size = 0;
           let next = null;
           let lastNumber = 0;
-          for await (const { number, text } of readLines(file, signal)) {
+          for await (const { number, text } of readAnyLines(file, { signal, question, ...reading })) {
             if (number < start || number === lastNumber) continue;
             if (number >= start + lines || size > MAX_EXCERPT) { next = number; break; }
             lastNumber = number;
@@ -142,9 +142,9 @@ export const fileTools = [
   },
   {
     name: 'search_text',
-    description: 'Procura um texto exato nos arquivos do projeto.',
+    description: 'Procura um texto exato nos arquivos de uma pasta, ou dentro de um arquivo indicado (inclusive PDF e Office).',
     schema: z.object({ text: z.string().min(1), path: z.string().default('.') }),
-    prepare({ text, path: dir }, { workspace }) {
+    prepare({ text, path: dir }, { workspace, reading }) {
       const target = workspace.resolve(dir);
       return {
         ...readPlan(workspace, target, target),
@@ -152,19 +152,22 @@ export const fileTools = [
         run: async ({ signal } = {}) => {
           const needle = text.toLowerCase();
           const hits = [];
-          const files = fs.statSync(target).isDirectory() ? walk(target, 12) : [{ full: target, isDir: false }];
+          // Converter todos os PDFs e imagens de uma pasta seria lento: só quando o arquivo é indicado.
+          const single = !fs.statSync(target).isDirectory();
+          const files = !single ? walk(target, 12) : [{ full: target, isDir: false }];
           for (const { full, isDir } of files) {
             if (isDir) continue;
             try {
-              for await (const { number, text: line } of readLines(full, signal)) {
+              for await (const { number, text: line } of (single ? readAnyLines(full, { signal, ...reading }) : readLines(full, signal))) {
                 const at = line.toLowerCase().indexOf(needle);
                 if (at < 0) continue;
                 hits.push(`${workspace.relative(full)}:${number}: ${line.slice(Math.max(0, at - 80), at + 120).trim()}`);
                 if (hits.length >= 50) return `${hits.join('\n')}\n… (resultados cortados)`;
               }
-            } catch {
+            } catch (error) {
               // Binário ou sem permissão de leitura: segue para o próximo.
               signal?.throwIfAborted();
+              if (single) throw error;
             }
           }
           return hits.join('\n') || 'Nenhum resultado.';

@@ -20,6 +20,7 @@ export function createApp({ options, paths, llm }) {
   const config = options.model ? parseConfig({ ...saved, model: options.model }) : saved;
   const audit = new AuditLog(paths.auditFile);
   const memory = new Memory(paths.dbFile);
+  const engine = llm ?? new Ollama(config);
   const ctx = {
     config, memory,
     workspace: new Workspace(options.dir ?? process.cwd(), config.extraDirs, [paths.config, paths.data]),
@@ -27,12 +28,12 @@ export function createApp({ options, paths, llm }) {
     backupsDir: paths.backups,
     undoStack: [],
     readFiles: new Set(),
+    reading: { cache: {}, describeImage: (...args) => engine.describeImage(...args) },
     lastCommand: null,
     guardTests: false,
   };
   const permissions = new Permissions({ audit });
   const registry = new ToolRegistry({ ctx, permissions, audit });
-  const engine = llm ?? new Ollama(config);
   const agent = new Agent({ llm: engine, registry, config, ctx, useTools: !options.chat });
   return { config, paths, audit, memory, ctx, permissions, registry, llm: engine, agent, version: pkg.version };
 }

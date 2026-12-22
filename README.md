@@ -26,6 +26,10 @@ nalivia --chat                            # sem ferramentas, mais rápido
 
 Dentro da conversa, `/ajuda` lista os comandos. Os principais: `/testes`, `/desfazer`, `/historico`, `/memorias` e `/modelo`.
 
+### Arquivos que ela lê
+
+Texto e código de qualquer tamanho, PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), LibreOffice, imagens PNG, JPEG e WebP, e a lista de itens de arquivos `.zip`. De outros binários, mostra os bytes iniciais e os textos encontrados. Para imagens, baixe antes o modelo de visão: `ollama pull qwen3.5:4b`. A edição continua restrita a arquivos de texto.
+
 ## Segurança
 
 - Leitura livre apenas na pasta aberta e nas listadas em `extraDirs`. No resto do computador, ler, criar e alterar arquivos pede autorização.
@@ -48,6 +52,7 @@ Arquivo opcional `~/.config/nalivia/config.json` (Linux) ou `%APPDATA%\nalivia\c
 | Campo | Padrão | Para que serve |
 |---|---|---|
 | `model` | `granite4:tiny-h` | Modelo do Ollama |
+| `visionModel` | `qwen3.5:4b` | Modelo que descreve imagens |
 | `contextTokens` | `8192` | Memória de curto prazo; mais alto usa mais RAM |
 | `maxSteps` | `15` | Limite de passos do agente por pedido |
 | `commandTimeoutSeconds` | `180` | Tempo máximo de um comando |
