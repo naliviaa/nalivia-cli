@@ -42,6 +42,7 @@ export function getPaths(env = process.env, platform = process.platform) {
     dbFile: path.join(data, 'memoria.db'),
     auditFile: path.join(data, 'acoes.jsonl'),
     backups: path.join(data, 'backups'),
+    reports: path.join(data, 'relatorios'),
     ollamaLog: path.join(data, 'ollama.log'),
   };
 }

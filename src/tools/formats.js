@@ -1,5 +1,7 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
+import { withZip } from './zip.js';
 
 const MAX_UNZIPPED = 300_000_000;
 
@@ -55,12 +57,14 @@ function sheetToText(xml, shared) {
 }
 
 function zipToText(file) {
-  const entries = [];
+  const listing = withZip(file, ({ entries }) => [...entries.values()].map((e) => ({ name: e.name, size: e.size })));
   const wanted = /^(word\/(document|footnotes)\.xml|xl\/(workbook|sharedStrings)\.xml|xl\/worksheets\/sheet\d+\.xml|ppt\/slides\/slide\d+\.xml|content\.xml)$/;
+  if (!listing.some((e) => wanted.test(e.name))) {
+    return `Arquivo compactado com ${listing.length} itens. Para abrir um item, use read_file com ${path.basename(file)}/<item>.\n${listing.map((e) => `${e.name} (${e.size} bytes)`).join('\n')}`;
+  }
   let total = 0;
   const files = unzipSync(new Uint8Array(fs.readFileSync(file)), {
     filter: ({ name, originalSize }) => {
-      entries.push(`${name} (${originalSize} bytes)`);
       if (!wanted.test(name)) return false;
       total += originalSize;
       if (total > MAX_UNZIPPED) throw new Error('Documento grande demais depois de descompactado.');
@@ -79,7 +83,7 @@ function zipToText(file) {
   const slides = names.filter((n) => n.startsWith('ppt/slides/')).sort(byNumber);
   if (slides.length) return slides.map((n, i) => `[slide ${i + 1}]\n${paragraphs(xml(n), /<\/a:p>/g)}`).join('\n');
   if (files['content.xml']) return paragraphs(xml('content.xml'), /<\/(text:p|text:h|table:table-row)>/g);
-  return `Arquivo compactado com ${entries.length} itens:\n${entries.join('\n')}`;
+  return '';
 }
 
 /** Formato desconhecido: primeiros bytes e os textos legíveis que houver dentro. */

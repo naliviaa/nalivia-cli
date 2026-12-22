@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { auditTools } from './audit.js';
 import { commandTools } from './command.js';
 import { fileTools } from './files.js';
 import { memoryTools } from './memory.js';
@@ -7,7 +8,7 @@ import { webTools } from './web.js';
 const MAX_RESULT = 7000;
 
 export class ToolRegistry {
-  constructor({ ctx, permissions, audit, tools = [...fileTools, ...commandTools, ...webTools, ...memoryTools] }) {
+  constructor({ ctx, permissions, audit, tools = [...fileTools, ...auditTools, ...commandTools, ...webTools, ...memoryTools] }) {
     Object.assign(this, { ctx, permissions, audit });
     this.tools = new Map(tools.map((tool) => [tool.name, tool]));
   }
@@ -32,6 +33,7 @@ export class ToolRegistry {
       if (!decision.allowed) return { ok: false, denied: true, content: `NÃO EXECUTADO: ${decision.reason}. Não tente contornar.` };
       signal?.throwIfAborted();
       const content = String(await plan.run({ signal }));
+      if (plan.target) this.ctx.focus = plan.target;
       this.audit.write('ferramenta', { tool: name, action: plan.summary, ok: true });
       return { ok: true, content: content.length > MAX_RESULT ? `${content.slice(0, MAX_RESULT)}\n… (cortado)` : content };
     } catch (error) {

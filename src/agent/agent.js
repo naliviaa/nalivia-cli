@@ -1,5 +1,7 @@
 import { fitContext, estimateTokens } from './context.js';
 import { buildSystemPrompt } from './prompt.js';
+import { detectSpecialist, nextPush } from './specialist.js';
+import { auditTarget } from './target.js';
 
 /** Modelos pequenos às vezes escrevem a chamada como texto. Só aceita se a mensagem inteira for a chamada. */
 export function parseTextToolCall(content, names) {
@@ -29,10 +31,30 @@ export class Agent {
     ctx.sources.startTurn();
     ctx.sources.addFromUser(input);
 
-    const turn = [{ role: 'user', content: input }];
+    const specialist = this.useTools ? detectSpecialist(input) : null;
+    if (specialist) ui.onSpecialist?.(specialist.name);
+    // O roteiro vai junto da pergunta (não nas instruções fixas) para o Ollama reaproveitar o que já processou.
+    const focus = specialist && ctx.focus ? ` Arquivo em foco na conversa: ${ctx.focus}` : '';
+    const guide = specialist ? `\n\n[Método: ${specialist.steps}${focus}]` : '';
+    const turn = [{ role: 'user', content: input + guide }];
+    const results = [];
+    const startEdits = ctx.undoStack.length;
+    let pushes = 0;
+    let askedPage = false;
     const repeated = new Map();
     let toolsUsed = 0;
     let forceAnswer = false;
+
+    // Em pedidos de segurança com alvo conhecido, o código dá o primeiro passo em vez de torcer para o modelo acertar.
+    const target = specialist?.name === 'segurança' ? auditTarget(input, ctx) : null;
+    if (target) {
+      const args = { path: target };
+      const result = await this.registry.execute('audit_code', args, { signal, onStart: ui.onToolStart });
+      ui.onToolEnd?.('audit_code', result);
+      results.push({ name: 'audit_code', ...result });
+      toolsUsed += 1;
+      turn.push({ role: 'assistant', content: '', tool_calls: [{ function: { name: 'audit_code', arguments: args } }] }, { role: 'tool', tool_name: 'audit_code', content: result.content });
+    }
 
     for (let step = 1; ; step += 1) {
       const last = forceAnswer || step > config.maxSteps;
@@ -49,9 +71,19 @@ export class Agent {
       }
       if (last) delete message.tool_calls;
       turn.push(message);
+      const push = !message.tool_calls && !last && this.useTools && pushes < 2
+        ? nextPush({ results, sources: ctx.sources, askedPage, wrote: ctx.undoStack.length > startEdits }) : null;
+      if (push) {
+        pushes += 1;
+        if (results.at(-1).ok) askedPage = true;
+        ui.onRetry?.();
+        turn.push({ role: 'user', content: push, internal: true });
+        continue;
+      }
       if (!message.tool_calls) {
+        turn[0].content = input;
         this.messages.push(...turn);
-        return { answer: message.content, toolsUsed, stats, turn };
+        return { answer: message.content, searched: results.some((r) => r.name === 'web_search'), toolsUsed, stats, turn };
       }
       for (const { function: call } of message.tool_calls) {
         const key = `${call.name}:${JSON.stringify(call.arguments)}`;
@@ -68,6 +100,7 @@ export class Agent {
           toolsUsed += 1;
         }
         repeated.set(key, { seen: seen + 1, previous: result });
+        results.push({ name: call.name, ...result });
         ui.onToolEnd?.(call.name, result);
         turn.push({ role: 'tool', tool_name: call.name, content: result.content });
       }

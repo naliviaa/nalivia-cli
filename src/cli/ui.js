@@ -1,4 +1,5 @@
 import { styleText } from 'node:util';
+import { countByRule } from '../tools/audit.js';
 
 /** Remove sequências de controle: impede que um texto externo disfarce o que aparece na tela. */
 export function sanitize(text) {
@@ -33,6 +34,22 @@ export function formatSources(sources) {
 export function originNote({ toolsUsed, sources }) {
   if (sources.opened.size || sources.found.size) return 'Origem: internet + modelo local';
   return toolsUsed ? 'Origem: ferramentas locais + modelo local' : 'Origem: conhecimento do modelo (pode estar desatualizado)';
+}
+
+/** Resultado da auditoria contado pelo código, para conferir com o que o modelo disse. */
+export function formatAudits(audits) {
+  return audits.map((a) => [
+    bold(`Auditoria de ${sanitize(a.label)}: ${a.files} arquivos, ${a.findings.length} trechos suspeitos (não confirmados)`),
+    ...countByRule(a.findings).map((line) => `  ${line}`),
+    ...a.picked.map((f) => dim(`  - ${sanitize(f.name)}:${f.line} ${f.title}`)),
+    yellow('  São suspeitas achadas por padrões, não falhas confirmadas. A explicação do modelo também pode errar.'),
+    `Relatório completo: ${a.report}`,
+  ].join('\n')).join('\n');
+}
+
+/** Pesquisou e não leu nada: a resposta não tem base, diga o modelo o que disser. */
+export function unverifiedNote(searched, sources) {
+  return searched && !sources.opened.size ? 'NÃO CONFIRMADO: ela pesquisou, mas não leu nenhuma página. A resposta acima pode ser inventada.' : '';
 }
 
 /** Avisa quando a resposta afirma uma alteração que não aconteceu. */

@@ -8,7 +8,7 @@ export const estimateTokens = (messages) => messages.reduce((sum, m) => sum + si
  */
 export function fitContext(messages, budget) {
   let result = messages;
-  const nextTurn = () => result.findIndex((m, i) => i > 0 && m.role === 'user');
+  const nextTurn = () => result.findIndex((m, i) => i > 0 && m.role === 'user' && !m.internal);
   while (estimateTokens(result) > budget && nextTurn() > 0) result = result.slice(nextTurn());
   if (estimateTokens(result) <= budget) return result;
 

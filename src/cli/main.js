@@ -12,7 +12,7 @@ import { ToolRegistry } from '../tools/registry.js';
 import { Sources } from '../web/sources.js';
 import { HELP, parseCliArgs } from './args.js';
 import { startRepl } from './repl.js';
-import { falseClaimNote, formatSources, originNote, sanitize } from './ui.js';
+import { falseClaimNote, formatAudits, formatSources, originNote, sanitize, unverifiedNote } from './ui.js';
 
 export function createApp({ options, paths, llm }) {
   ensureDirs(paths);
@@ -26,6 +26,9 @@ export function createApp({ options, paths, llm }) {
     workspace: new Workspace(options.dir ?? process.cwd(), config.extraDirs, [paths.config, paths.data]),
     sources: new Sources(),
     backupsDir: paths.backups,
+    reportsDir: paths.reports,
+    audits: [],
+    focus: null,
     undoStack: [],
     readFiles: new Set(),
     reading: { cache: {}, describeImage: (...args) => engine.describeImage(...args) },
@@ -41,10 +44,10 @@ export function createApp({ options, paths, llm }) {
 async function runOnce(app, prompt) {
   const controller = new AbortController();
   process.once('SIGINT', () => controller.abort());
-  const { answer, toolsUsed } = await app.agent.run(prompt, { signal: controller.signal });
+  const { answer, searched, toolsUsed } = await app.agent.run(prompt, { signal: controller.signal });
   console.log(sanitize(answer));
   const { sources } = app.ctx;
-  console.error(`\n${[formatSources(sources), falseClaimNote(answer, app.ctx.undoStack.length), originNote({ toolsUsed, sources })].filter(Boolean).join('\n')}`);
+  console.error(`\n${[formatAudits(app.ctx.audits), formatSources(sources), falseClaimNote(answer, app.ctx.undoStack.length), unverifiedNote(searched, sources), originNote({ toolsUsed, sources })].filter(Boolean).join('\n')}`);
 }
 
 /** Devolve o código de saída: 0 sucesso, 1 erro. */

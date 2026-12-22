@@ -95,7 +95,7 @@ export class Ollama {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         model: this.config.model,
-        messages,
+        messages: messages.map(({ internal, ...message }) => message),
         ...(tools.length ? { tools } : {}),
         stream: true,
         think: this.config.think,

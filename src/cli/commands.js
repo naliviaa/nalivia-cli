@@ -8,6 +8,7 @@ export const COMMANDS_HELP = `Comandos:
   /modelos                  lista os modelos instalados
   /modelo <nome>            troca o modelo e salva a escolha
   /testes [comando]         roda os testes, investiga falhas e confere de novo
+  /auditar [caminho]        procura vulnerabilidades em pasta, arquivo ou .zip
   /desfazer                 desfaz a última edição de arquivo da sessão
   /nova                     começa outra conversa
   /historico                conversas deste projeto
@@ -51,8 +52,10 @@ export async function runSlashCommand(line, app, session) {
       return { text: `Usando ${model}.` };
     }
     case 'testes': return { diagnose: arg || null };
+    case 'auditar': return { ask: `Use audit_code para procurar vulnerabilidades em ${arg || '.'} e explique os principais achados.` };
     case 'desfazer': return { text: undoLast(ctx) };
     case 'nova':
+      ctx.focus = null;
       agent.messages = [];
       session.conversationId = null;
       return { text: 'Nova conversa.' };
@@ -63,6 +66,7 @@ export async function runSlashCommand(line, app, session) {
       const messages = memory.getMessages(id, project);
       if (!messages) throw new Error('Conversa não encontrada neste projeto.');
       agent.messages = messages;
+      ctx.focus = null;
       session.conversationId = id;
       const last = messages.findLast((m) => m.role === 'assistant' && m.content);
       return { text: `Conversa ${id} retomada.${last ? `\n${dim(sanitize(last.content).slice(0, 400))}` : ''}` };

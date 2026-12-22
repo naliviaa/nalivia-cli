@@ -30,6 +30,12 @@ Dentro da conversa, `/ajuda` lista os comandos. Os principais: `/testes`, `/desf
 
 Texto e código de qualquer tamanho, PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), LibreOffice, imagens PNG, JPEG e WebP, e a lista de itens de arquivos `.zip`. De outros binários, mostra os bytes iniciais e os textos encontrados. Para imagens, baixe antes o modelo de visão: `ollama pull qwen3.5:4b`. A edição continua restrita a arquivos de texto.
 
+### Especialistas e auditoria de código
+
+Ela reconhece o tipo de pedido (segurança, testes, programação, documentos ou pesquisa), segue um método próprio e tenta outro caminho quando algo falha. As autorizações continuam valendo.
+
+`/auditar <pasta, arquivo ou .zip>`, ou um pedido como "procure brechas nesse código", procura padrões perigosos em C, JavaScript, Python, PHP e Java. O resultado são **suspeitas para revisar**, não falhas confirmadas, e não achar nada não prova que o código é seguro.
+
 ## Segurança
 
 - Leitura livre apenas na pasta aberta e nas listadas em `extraDirs`. No resto do computador, ler, criar e alterar arquivos pede autorização.

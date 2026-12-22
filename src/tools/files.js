@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate as nextTick } from 'node:timers/promises';
 import { createTwoFilesPatch } from 'diff';
 import { z } from 'zod';
 import { isSensitiveName } from '../permissions/paths.js';
 import { readAnyLines, readLines, readText } from './text.js';
+import { findEntry, withZip } from './zip.js';
 
 const IGNORED = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.venv', 'venv', '__pycache__', '.next', '.cache', 'test-results', 'playwright-report']);
 const MAX_EXCERPT = 6000;
@@ -13,7 +15,7 @@ const MAX_LINE = 2000;
 const MAX_WALK = 20_000;
 
 /** Percorre a pasta sem seguir links e sem mostrar arquivos sensíveis. */
-function* walk(dir, depth, budget = { left: MAX_WALK }) {
+export function* walk(dir, depth, budget = { left: MAX_WALK }) {
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -33,7 +35,7 @@ function* walk(dir, depth, budget = { left: MAX_WALK }) {
 function findExisting(workspace, input) {
   const file = workspace.resolve(input);
   if (fs.existsSync(file)) return file;
-  if (!workspace.isInside(file)) throw new Error(`Arquivo não encontrado: ${file}`);
+  if (!workspace.isInside(file)) throw new Error(`Arquivo não encontrado: ${file}. NÃO invente caminhos: chame find_files com name="${path.basename(file)}" e a pasta onde procurar.`);
   const name = path.basename(file).toLowerCase();
   const similar = [];
   for (const { full, isDir } of walk(workspace.root, 8)) {
@@ -44,10 +46,115 @@ function findExisting(workspace, input) {
   throw new Error(`Arquivo não encontrado: ${workspace.relative(file)}. ${similar.length ? `Você quis dizer: ${similar.map((f) => workspace.relative(f)).join(', ')}?` : 'Use list_files para ver os caminhos.'}`);
 }
 
+/**
+ * Separa o arquivo real do caminho dentro de um .zip.
+ * Aceita "x.zip/pasta/a.c" e também "x/pasta/a.c" quando só existe x.zip.
+ */
+export function locate(workspace, input) {
+  const inZip = /^(.*?\.zip)[\\/](.*)$/is.exec(input);
+  if (inZip) {
+    const file = workspace.resolve(inZip[1]);
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return { file, inner: inZip[2] };
+  }
+  const file = workspace.resolve(input);
+  if (fs.existsSync(file)) return { file, inner: /\.zip$/i.test(file) && fs.statSync(file).isFile() ? '' : null };
+  for (let dir = file; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+    const zip = `${dir}.zip`;
+    if (!fs.existsSync(dir) && fs.statSync(zip, { throwIfNoEntry: false })?.isFile()) {
+      return { file: workspace.resolve(zip), inner: path.relative(dir, file) };
+    }
+  }
+  throw new Error(`Pasta ou arquivo não encontrado: ${workspace.relative(file)}. NADA foi pesquisado. NÃO invente caminhos: chame find_files para localizar pelo nome.`);
+}
+
+function listZip(zip, inner, depth) {
+  const base = findEntry(zip, inner);
+  const prefix = base ? `${base}/` : '';
+  const seen = new Set();
+  for (const name of zip.entries.keys()) {
+    if (!name.startsWith(prefix) || name === prefix) continue;
+    const parts = name.slice(prefix.length).split('/').filter(Boolean);
+    const isDir = parts.length > depth || name.endsWith('/');
+    seen.add(prefix + parts.slice(0, depth).join('/') + (isDir ? '/' : ''));
+    if (seen.size >= 200) { seen.add('… (lista cortada; informe uma subpasta)'); break; }
+  }
+  return `Dentro do zip (${zip.entries.size} itens):\n${[...seen].join('\n') || '(vazio)'}`;
+}
+
+async function searchZip(zip, inner, needle, label, signal) {
+  const base = findEntry(zip, inner);
+  const hits = [];
+  let clock = Date.now();
+  for (const entry of zip.entries.values()) {
+    if (base && entry.name !== base && !entry.name.startsWith(`${base}/`)) continue;
+    if (!entry.size || entry.size > 5_000_000 || entry.encrypted) continue;
+    const data = zip.read(entry.name);
+    if (data.includes(0)) continue;
+    const text = data.toString('utf8');
+    if (text.toLowerCase().includes(needle)) {
+      for (const [i, line] of text.split('\n').entries()) {
+        if (line.toLowerCase().includes(needle)) hits.push(`${label}/${entry.name}:${i + 1}: ${line.trim().slice(0, 200)}`);
+        if (hits.length >= 50) return `${hits.join('\n')}\n… (resultados cortados)`;
+      }
+    }
+    if (Date.now() - clock > 100) { await nextTick(); signal?.throwIfAborted(); clock = Date.now(); }
+  }
+  return hits.join('\n') || 'Nenhum resultado.';
+}
+
+const plainWords = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[a-z0-9]+/g) ?? [];
+
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** Nota de semelhança que tolera erro de digitação: "freebsb.zip" encontra "freebsd-src-main.zip". */
+export function nameScore(query, name) {
+  const words = plainWords(query);
+  const parts = plainWords(name);
+  let score = 0;
+  let strong = false;
+  for (const word of words) {
+    const extension = /^(zip|pdf|txt|docx?|xlsx?|pptx?|png|jpe?g|csv|json)$/.test(word);
+    const best = Math.max(0, ...parts.map((part) => {
+      if (part === word) return 3;
+      if (word.length >= 3 && part.includes(word)) return 2;
+      return word.length >= 5 && distance(word, part) <= (word.length >= 8 ? 2 : 1) ? 1.5 : 0;
+    }));
+    if (best && !extension) strong = true;
+    score += extension ? best / 3 : best;
+  }
+  return strong || words.length === 1 ? score : 0;
+}
+
 export const isTestFile = (name) => /(^|[\\/])(tests?|__tests__|specs?|e2e)[\\/]|\.(test|spec|cy)\.\w+$|(^|[\\/])(test_[^\\/]*|[^\\/]*_test|conftest)\.\w+$/i.test(name);
 
+/** Só vale para item dentro de zip; para o resto, quem procura é findExisting. */
+function tryLocate(workspace, input) {
+  try {
+    const place = locate(workspace, input);
+    return place.inner ? place : null;
+  } catch {
+    return null;
+  }
+}
+
+function zipLines(zip, inner) {
+  const name = findEntry(zip, inner);
+  if (!zip.entries.has(name)) throw new Error(`"${name}" é uma pasta do zip: use list_files.`);
+  const data = zip.read(name);
+  if (data.includes(0)) throw new Error('Item binário dentro do zip.');
+  return data.toString('utf8').split(/\r?\n/).map((text, i) => ({ number: i + 1, text }));
+}
+
 /** Leitura livre no projeto; fora dele, autorização por pasta. */
-const readPlan = (workspace, target, dir) => ({ ...workspace.readAccess(target), key: dir, rememberLabel: `sempre ler em ${dir}, nesta sessão` });
+export const readPlan = (workspace, target, dir) => ({ ...workspace.readAccess(target), key: dir, rememberLabel: `sempre ler em ${dir}, nesta sessão` });
 
 const currentText = (file) => (fs.existsSync(file) ? readText(file) : null);
 
@@ -96,11 +203,13 @@ export const fileTools = [
     description: 'Lista arquivos e pastas do projeto ou de outra pasta do computador.',
     schema: z.object({ path: z.string().default('.'), depth: z.coerce.number().int().min(1).max(6).default(2) }),
     prepare({ path: dir, depth }, { workspace }) {
-      const target = workspace.resolve(dir);
+      const { file: target, inner } = locate(workspace, dir);
       return {
         ...readPlan(workspace, target, target),
-        summary: `listar ${workspace.relative(target)}`,
+        target,
+        summary: `listar ${workspace.relative(target)}${inner ? `/${inner}` : ''}`,
         run: () => {
+          if (inner !== null) return withZip(target, (zip) => listZip(zip, inner, depth));
           if (!fs.statSync(target).isDirectory()) throw new Error('Não é uma pasta.');
           const lines = [];
           for (const { full, isDir } of walk(target, depth)) {
@@ -113,20 +222,50 @@ export const fileTools = [
     },
   },
   {
+    name: 'find_files',
+    description: 'Localiza arquivos pelo nome, mesmo incompleto ou com erro de digitação. Use quando não souber o caminho exato.',
+    schema: z.object({ name: z.string().min(2), folder: z.string().default('~') }),
+    prepare({ name, folder }, ctx) {
+      const { workspace } = ctx;
+      const focusOn = (file) => { ctx.focus = file; };
+      const target = workspace.resolve(folder);
+      if (!fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`A pasta ${folder} não existe. Tente folder="~".`);
+      return {
+        ...readPlan(workspace, target, target),
+        summary: `localizar "${name}" em ${workspace.relative(target)}`,
+        run: () => {
+          const found = [];
+          for (const { full, isDir } of walk(target, 4)) {
+            const score = nameScore(name, path.basename(full));
+            if (score) found.push({ full, isDir, score: score - full.split(path.sep).length / 100 });
+          }
+          found.sort((a, b) => b.score - a.score);
+          if (found.length === 1) focusOn(found[0].full);
+          return found.slice(0, 8).map(({ full, isDir }) => full + (isDir ? '/' : '')).join('\n') || `Nenhum arquivo parecido com "${name}" em ${target}.`;
+        },
+      };
+    },
+  },
+  {
     name: 'read_file',
-    description: 'Lê um trecho de qualquer arquivo, com números de linha: texto, código, PDF, Word, Excel, PowerPoint, imagem ou binário.',
+    description: 'Lê um trecho de qualquer arquivo, com números de linha: texto, código, PDF, Word, Excel, PowerPoint, imagem ou binário. Para um item de zip: arquivo.zip/pasta/item.',
     schema: z.object({ path: z.string(), start: z.coerce.number().int().min(1).default(1), lines: z.coerce.number().int().min(1).max(300).default(150), question: z.string().max(500).optional().describe('só para imagens: o que observar') }),
     prepare({ path: input, start, lines, question }, { workspace, readFiles, reading }) {
-      const file = findExisting(workspace, input);
+      const place = /\.zip[\\/]./i.test(input) || !fs.existsSync(workspace.resolve(input)) ? tryLocate(workspace, input) : null;
+      const file = place ? place.file : findExisting(workspace, input);
       return {
         ...readPlan(workspace, file, path.dirname(file)),
-        summary: `ler ${workspace.relative(file)}`,
+        target: file,
+        summary: `ler ${workspace.relative(file)}${place ? `/${place.inner}` : ''}`,
         run: async ({ signal } = {}) => {
           const picked = [];
           let size = 0;
           let next = null;
           let lastNumber = 0;
-          for await (const { number, text } of readAnyLines(file, { signal, question, ...reading })) {
+          const source = place
+            ? withZip(file, (zip) => zipLines(zip, place.inner))
+            : readAnyLines(file, { signal, question, ...reading });
+          for await (const { number, text } of source) {
             if (number < start || number === lastNumber) continue;
             if (number >= start + lines || size > MAX_EXCERPT) { next = number; break; }
             lastNumber = number;
@@ -134,8 +273,8 @@ export const fileTools = [
             picked.push(line);
             size += line.length;
           }
-          readFiles.add(file);
-          return `${workspace.relative(file)}\n${picked.join('\n') || '(sem conteúdo nesse trecho)'}${next ? `\n… o arquivo continua: chame read_file com start=${next}` : ''}`;
+          if (!place) readFiles.add(file);
+          return `${workspace.relative(file)}${place ? `/${place.inner}` : ''}\n${picked.join('\n') || '(sem conteúdo nesse trecho)'}${next ? `\n… o arquivo continua: chame read_file com start=${next}` : ''}`;
         },
       };
     },
@@ -145,12 +284,14 @@ export const fileTools = [
     description: 'Procura um texto exato nos arquivos de uma pasta, ou dentro de um arquivo indicado (inclusive PDF e Office).',
     schema: z.object({ text: z.string().min(1), path: z.string().default('.') }),
     prepare({ text, path: dir }, { workspace, reading }) {
-      const target = workspace.resolve(dir);
+      const { file: target, inner } = locate(workspace, dir);
       return {
         ...readPlan(workspace, target, target),
-        summary: `procurar "${text}" em ${workspace.relative(target)}`,
+        target,
+        summary: `procurar "${text}" em ${workspace.relative(target)}${inner ? `/${inner}` : ''}`,
         run: async ({ signal } = {}) => {
           const needle = text.toLowerCase();
+          if (inner !== null) return withZip(target, (zip) => searchZip(zip, inner, needle, workspace.relative(target), signal));
           const hits = [];
           // Converter todos os PDFs e imagens de uma pasta seria lento: só quando o arquivo é indicado.
           const single = !fs.statSync(target).isDirectory();

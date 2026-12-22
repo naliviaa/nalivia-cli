@@ -1,7 +1,7 @@
 import readline from 'node:readline/promises';
 import { runSlashCommand } from './commands.js';
 import { diagnoseTests } from './diagnose.js';
-import { bold, colorDiff, dim, falseClaimNote, formatSources, green, originNote, pink, red, sanitize, yellow } from './ui.js';
+import { bold, colorDiff, dim, falseClaimNote, formatAudits, formatSources, green, originNote, pink, red, sanitize, unverifiedNote, yellow } from './ui.js';
 
 const say = (text = '') => process.stdout.write(`${text}\n`);
 
@@ -39,19 +39,25 @@ export async function startRepl(app) {
     onThinking: () => { process.stdout.write(dim('pensando… (Ctrl+C cancela)')); waiting = true; wrote = false; },
     onToken: (token) => { clearWaiting(); wrote = true; process.stdout.write(sanitize(token)); },
     onMessageEnd: () => { clearWaiting(); if (wrote) say(); },
+    onSpecialist: (name) => say(dim(`especialista: ${name}`)),
+    onRetry: () => say(dim('  ↻ não deu certo; tentando outro caminho')),
     onToolStart: (summary) => say(dim(`  ▸ ${sanitize(summary)}`)),
     onToolEnd: (_name, result) => { if (!result.ok) say(dim(`    ✗ ${sanitize(result.content.split('\n')[0])}`)); },
   };
 
   const runTurn = async (input) => {
     const edits = ctx.undoStack.length;
-    const { answer, toolsUsed, stats, turn } = await agent.run(input, { signal: controller.signal });
+    ctx.audits.length = 0;
+    const { answer, searched, toolsUsed, stats, turn } = await agent.run(input, { signal: controller.signal });
     session.conversationId ??= memory.createConversation(ctx.workspace.root, input);
     memory.addMessages(session.conversationId, turn);
+    if (ctx.audits.length) say(`\n${formatAudits(ctx.audits)}`);
     const sources = formatSources(ctx.sources);
     if (sources) say(`\n${sources}`);
     const warning = falseClaimNote(answer, ctx.undoStack.length - edits);
     if (warning) say(yellow(warning));
+    const unverified = unverifiedNote(searched, ctx.sources);
+    if (unverified) say(red(bold(unverified)));
     say(dim(`${originNote({ toolsUsed, sources: ctx.sources })} · ${stats.tokensPerSecond.toFixed(1)} tokens/s`));
   };
 
@@ -67,6 +73,7 @@ export async function startRepl(app) {
       session.conversationId = null;
       return say('Memória apagada.');
     }
+    if (action.ask) return runTurn(action.ask);
     if ('diagnose' in action) {
       const report = await diagnoseTests(app, {
         command: action.diagnose, signal: controller.signal, runTurn,
