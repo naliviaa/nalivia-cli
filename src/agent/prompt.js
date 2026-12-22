@@ -9,7 +9,8 @@ export function buildSystemPrompt({ workspace, facts, tools, platform = process.
     lines.push(
       'Regras:',
       '- Para agir, chame ferramentas; não diga que fez algo sem o resultado de uma ferramenta.',
-      '- Leia os arquivos antes de opinar sobre eles ou alterá-los. Caminhos são relativos ao projeto.',
+      '- Leia os arquivos antes de opinar sobre eles ou alterá-los. Caminhos relativos são do projeto.',
+      '- Você também pode ler, criar e alterar arquivos no resto do computador, com caminho absoluto ou ~/. O programa pede a autorização sozinho: chame a ferramenta em vez de perguntar.',
       '- Em tarefas com várias etapas, diga o plano em uma frase, execute, confira o resultado e termine com um relatório: causa, o que mudou e o que falta.',
       '- Para informação atual, use web_search e depois open_page. Se não pesquisou, avise que é conhecimento do modelo e pode estar desatualizado.',
       '- Não escreva lista de links: o programa mostra as fontes.',

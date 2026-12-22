@@ -22,7 +22,7 @@ export async function startRepl(app) {
     say(`\n${danger ? red(bold('ATENÇÃO')) : yellow(bold('AUTORIZAÇÃO'))} ${bold(sanitize(plan.summary))}`);
     if (plan.reason) say(dim(`  motivo: ${sanitize(plan.reason)}`));
     if (plan.detail) say(colorDiff(plan.detail));
-    const question = danger ? 'Digite "sim" por extenso para permitir: ' : `Permitir? [s] sim  [n] não${plan.canRemember ? '  [t] sempre este, nesta sessão' : ''}: `;
+    const question = danger ? 'Digite "sim" por extenso para permitir: ' : `Permitir? [s] sim  [n] não${plan.canRemember ? `  [t] ${sanitize(plan.rememberLabel ?? 'sempre este, nesta sessão')}` : ''}: `;
     const answer = (await rl.question(question, { signal: controller?.signal })).trim().toLowerCase();
     if (danger) return answer === 'sim' ? 'yes' : 'no';
     if (answer === 't' && plan.canRemember) return 'always';

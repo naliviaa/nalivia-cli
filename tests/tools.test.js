@@ -45,7 +45,8 @@ test('trecho repetido é recusado', async (t) => {
 test('leitura fora do projeto e de .env é negada', async (t) => {
   const { app, project } = setup(t);
   fs.writeFileSync(path.join(project, '.env'), 'SENHA=segredo');
-  assert.match((await app.registry.execute('read_file', { path: '../home/config.json' })).content, /Acesso negado/);
+  fs.writeFileSync(path.join(project, '..', 'fora.txt'), 'x');
+  assert.ok((await app.registry.execute('read_file', { path: '../fora.txt' })).denied);
   const r = await app.registry.execute('read_file', { path: '.env' });
   assert.ok(r.denied);
   for (const [name, args] of [['list_files', {}], ['search_text', { text: 'segredo' }]]) {
@@ -74,4 +75,34 @@ test('comando demorado é interrompido', async () => {
   const r = await runProcess([process.execPath, '-e', 'setInterval(()=>{},1000)'], { cwd: process.cwd(), timeoutMs: 300 });
   assert.equal(r.ended, 'timeout');
   assert.ok(Date.now() - start < 5000);
+});
+test('lê, cria e altera fora do projeto, sempre com autorização', async (t) => {
+  const asked = [];
+  const { app, base } = setup(t, { confirm: async (p) => { asked.push(`${p.level} ${p.summary}`); return 'yes'; } });
+  const run = (name, args) => app.registry.execute(name, args);
+  const file = path.join(base, 'docs', 'a.txt');
+  assert.ok((await run('write_file', { path: file, content: 'um' })).ok);
+  const early = await run('edit_file', { path: file, old_text: 'um', new_text: 'dois' });
+  assert.match(early.content, /read_file antes/);
+  assert.match((await run('read_file', { path: file })).content, /1\tum/);
+  assert.ok((await run('edit_file', { path: file, old_text: 'um', new_text: 'dois' })).ok);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'dois');
+  assert.equal(asked.length, 3);
+  assert.ok(asked.every((a) => a.startsWith('ask') && a.includes(file)));
+});
+test('"sempre" na leitura vale só para aquela pasta', async (t) => {
+  let asked = 0;
+  const { app, base } = setup(t, { confirm: async () => { asked += 1; return 'always'; } });
+  for (const f of ['d1/a', 'd1/b', 'd2/a']) {
+    fs.mkdirSync(path.dirname(path.join(base, f)), { recursive: true });
+    fs.writeFileSync(path.join(base, f), 'x');
+    assert.ok((await app.registry.execute('read_file', { path: path.join(base, f) })).ok);
+  }
+  assert.equal(asked, 2);
+});
+test('a nalivia não altera as próprias regras', async (t) => {
+  const { app } = setup(t, { confirm: async () => 'yes' });
+  const r = await app.registry.execute('write_file', { path: app.paths.configFile, content: '{}' });
+  assert.ok(r.denied);
+  assert.equal(fs.existsSync(app.paths.configFile), false);
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { redact } from '../src/logging/audit.js';
@@ -22,7 +23,7 @@ for (const [command, expected] of [
   ['git push', 'danger'], ['git -C . reset --hard', 'danger'], ['npm install x', 'danger'], ['npm test', 'ask'], ['git status', 'ask'], ['node app.js', 'ask'],
 ]) test(`${command} → ${expected}`, () => assert.equal(level(command), expected));
 
-test('limita o acesso às pastas permitidas', (t) => {
+test('fora do projeto exige autorização', (t) => {
   const base = tempDir(t);
   const root = path.join(base, 'app');
   fs.mkdirSync(root);
@@ -30,7 +31,23 @@ test('limita o acesso às pastas permitidas', (t) => {
   const ws = new Workspace(root);
   assert.equal(ws.resolve('src/novo.js'), path.join(root, 'src', 'novo.js'));
   assert.equal(ws.resolve('..nome'), path.join(root, '..nome'));
-  for (const bad of ['..', '../app-outro/x', path.join(base, 'x')]) assert.throws(() => ws.resolve(bad), /Acesso negado/);
+  for (const bad of ['..', '../app-outro/x', path.join(base, 'x')]) {
+    assert.equal(ws.readAccess(ws.resolve(bad)).level, 'ask', bad);
+    assert.equal(ws.writeAccess(ws.resolve(bad)).level, 'ask', bad);
+  }
+  assert.equal(ws.readAccess(ws.resolve('a.js')).level, 'read');
+  assert.equal(ws.resolve('~/x-inexistente'), path.join(fs.realpathSync(os.homedir()), 'x-inexistente'));
+});
+test('arquivos de sistema, de senhas e da própria nalivia têm proteção extra', { skip: process.platform === 'win32' }, (t) => {
+  const base = tempDir(t);
+  for (const dir of ['app', 'dados']) fs.mkdirSync(path.join(base, dir));
+  const ws = new Workspace(path.join(base, 'app'), [], [path.join(base, 'dados')]);
+  const write = (p) => ws.writeAccess(ws.resolve(p)).level;
+  assert.equal(write('../dados/config.json'), 'block');
+  assert.equal(write('../outro/.git/config'), 'block');
+  assert.equal(write('/proc/x'), 'block');
+  for (const p of ['/etc/hosts', '~/.bashrc', '~/.ssh/config']) assert.equal(write(p), 'danger', p);
+  assert.equal(ws.readAccess(ws.resolve('~/.ssh/config')).level, 'danger');
 });
 test('link simbólico não serve para escapar', { skip: process.platform === 'win32' }, (t) => {
   const base = tempDir(t);
@@ -39,7 +56,8 @@ test('link simbólico não serve para escapar', { skip: process.platform === 'wi
   fs.symlinkSync(base, path.join(root, 'fuga'));
   fs.symlinkSync(path.join(base, 'inexistente'), path.join(root, 'quebrado'));
   const ws = new Workspace(root);
-  assert.throws(() => ws.resolve('fuga/x'), /Acesso negado/);
+  assert.equal(ws.readAccess(ws.resolve('fuga/x')).level, 'ask');
+  assert.equal(ws.resolve('fuga/x'), path.join(base, 'x'));
   assert.throws(() => ws.resolve('quebrado'), /quebrado/);
 });
 test('reconhece arquivos sensíveis', (t) => {

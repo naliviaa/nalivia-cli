@@ -22,10 +22,11 @@ export function createApp({ options, paths, llm }) {
   const memory = new Memory(paths.dbFile);
   const ctx = {
     config, memory,
-    workspace: new Workspace(options.dir ?? process.cwd(), config.extraDirs),
+    workspace: new Workspace(options.dir ?? process.cwd(), config.extraDirs, [paths.config, paths.data]),
     sources: new Sources(),
     backupsDir: paths.backups,
     undoStack: [],
+    readFiles: new Set(),
     lastCommand: null,
     guardTests: false,
   };

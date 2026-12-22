@@ -28,7 +28,8 @@ Dentro da conversa, `/ajuda` lista os comandos. Os principais: `/testes`, `/desf
 
 ## Segurança
 
-- Acesso apenas à pasta aberta e às listadas em `extraDirs`.
+- Leitura livre apenas na pasta aberta e nas listadas em `extraDirs`. No resto do computador, ler, criar e alterar arquivos pede autorização.
+- Arquivos sensíveis (senhas, chaves) e de sistema exigem digitar "sim". A configuração, a memória e os registros da própria nalivia não podem ser alterados por ela.
 - Toda gravação mostra o diff e pede autorização. Todo comando pede autorização.
 - Comandos perigosos exigem digitar "sim"; alguns, como `sudo`, são sempre bloqueados.
 - Páginas da internet não alcançam a sua rede local.
@@ -51,7 +52,7 @@ Arquivo opcional `~/.config/nalivia/config.json` (Linux) ou `%APPDATA%\nalivia\c
 | `maxSteps` | `15` | Limite de passos do agente por pedido |
 | `commandTimeoutSeconds` | `180` | Tempo máximo de um comando |
 | `think` | `false` | Raciocínio longo, mais lento |
-| `extraDirs` | `[]` | Outras pastas permitidas |
+| `extraDirs` | `[]` | Outras pastas com leitura livre |
 | `searxngUrl` | `null` | Endereço de um [SearXNG](https://docs.searxng.org) seu, para busca geral |
 
 Sem SearXNG, a pesquisa usa documentações oficiais, Stack Overflow, GitHub, MDN, npm e Wikipédia, todos gratuitos e com limite de uso por hora ou por dia.
