@@ -4,9 +4,11 @@ import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { z } from 'zod';
 import { isSensitiveName } from '../permissions/paths.js';
+import { readLines, readText } from './text.js';
 
 const IGNORED = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.venv', 'venv', '__pycache__', '.next', '.cache', 'test-results', 'playwright-report']);
-const MAX_FILE = 1_000_000;
+const MAX_EXCERPT = 6000;
+const MAX_LINE = 2000;
 
 const MAX_WALK = 20_000;
 
@@ -22,15 +24,6 @@ function* walk(dir, depth, budget = { left: MAX_WALK }) {
     yield { full, isDir: entry.isDirectory() };
     if (entry.isDirectory() && depth > 1) yield* walk(full, depth - 1, budget);
   }
-}
-
-function readText(file) {
-  const stat = fs.statSync(file);
-  if (!stat.isFile()) throw new Error('Não é um arquivo.');
-  if (stat.size > MAX_FILE) throw new Error('Arquivo maior que 1 MB.');
-  const buffer = fs.readFileSync(file);
-  if (buffer.includes(0)) throw new Error('Arquivo binário.');
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer);
 }
 
 /**
@@ -69,7 +62,8 @@ function planWrite(ctx, file, before, after) {
   return {
     ...(guarded ? { level: 'danger', reason: 'altera um TESTE durante a investigação: pode esconder o defeito em vez de corrigir' } : access),
     summary: `${before === null ? 'criar' : 'alterar'} ${name}`,
-    detail: createTwoFilesPatch(name, name, before ?? '', after, before === null ? 'novo' : 'antes', 'depois', { context: 3 }),
+    detail: createTwoFilesPatch(name, name, before ?? '', after, before === null ? 'novo' : 'antes', 'depois', { context: 3, timeout: 5000 })
+      ?? `\n\n(mudança grande demais para mostrar: de ${before?.length ?? 0} para ${after.length} caracteres)`,
     run: () => {
       if (workspace.resolve(file) !== file || currentText(file) !== before) throw new Error('O arquivo mudou depois da autorização. Nada foi gravado.');
       let backup = null;
@@ -127,12 +121,21 @@ export const fileTools = [
       return {
         ...readPlan(workspace, file, path.dirname(file)),
         summary: `ler ${workspace.relative(file)}`,
-        run: () => {
-          const all = readText(file).split(/\r?\n/);
+        run: async ({ signal } = {}) => {
+          const picked = [];
+          let size = 0;
+          let next = null;
+          let lastNumber = 0;
+          for await (const { number, text } of readLines(file, signal)) {
+            if (number < start || number === lastNumber) continue;
+            if (number >= start + lines || size > MAX_EXCERPT) { next = number; break; }
+            lastNumber = number;
+            const line = `${number}\t${text.slice(0, MAX_LINE)}${text.length > MAX_LINE ? '… (linha cortada)' : ''}`;
+            picked.push(line);
+            size += line.length;
+          }
           readFiles.add(file);
-          const end = Math.min(all.length, start - 1 + lines);
-          const body = all.slice(start - 1, end).map((line, i) => `${start + i}\t${line.slice(0, 400)}`).join('\n');
-          return `${workspace.relative(file)}\n${body || '(sem conteúdo nesse trecho)'}${end < all.length ? `\n… arquivo tem ${all.length} linhas` : ''}`;
+          return `${workspace.relative(file)}\n${picked.join('\n') || '(sem conteúdo nesse trecho)'}${next ? `\n… o arquivo continua: chame read_file com start=${next}` : ''}`;
         },
       };
     },
@@ -146,18 +149,22 @@ export const fileTools = [
       return {
         ...readPlan(workspace, target, target),
         summary: `procurar "${text}" em ${workspace.relative(target)}`,
-        run: () => {
+        run: async ({ signal } = {}) => {
           const needle = text.toLowerCase();
           const hits = [];
           const files = fs.statSync(target).isDirectory() ? walk(target, 12) : [{ full: target, isDir: false }];
           for (const { full, isDir } of files) {
             if (isDir) continue;
-            let content;
-            try { content = readText(full); } catch { continue; }
-            for (const [i, line] of content.split('\n').entries()) {
-              if (!line.toLowerCase().includes(needle)) continue;
-              hits.push(`${workspace.relative(full)}:${i + 1}: ${line.trim().slice(0, 200)}`);
-              if (hits.length >= 50) return `${hits.join('\n')}\n… (resultados cortados)`;
+            try {
+              for await (const { number, text: line } of readLines(full, signal)) {
+                const at = line.toLowerCase().indexOf(needle);
+                if (at < 0) continue;
+                hits.push(`${workspace.relative(full)}:${number}: ${line.slice(Math.max(0, at - 80), at + 120).trim()}`);
+                if (hits.length >= 50) return `${hits.join('\n')}\n… (resultados cortados)`;
+              }
+            } catch {
+              // Binário ou sem permissão de leitura: segue para o próximo.
+              signal?.throwIfAborted();
             }
           }
           return hits.join('\n') || 'Nenhum resultado.';
